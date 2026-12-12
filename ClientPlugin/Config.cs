@@ -12,10 +12,10 @@ public class Config : INotifyPropertyChanged
 {
     #region Options
 
-    private bool confirmBeforeLoading = true;
-    private int countdownSeconds = 3;
     private bool cancelDuringLoading = true;
     private Binding cancelKey = new Binding(MyKeys.Escape);
+    private float holdSeconds = 0.5f;
+    private bool showHint = true;
 
     #endregion
 
@@ -23,37 +23,10 @@ public class Config : INotifyPropertyChanged
 
     public readonly string Title = "Cancel World Load";
 
-    [Separator("Before loading")]
+    [Separator("Loading screen")]
     [Checkbox(
-        label: "Confirm before loading",
-        description: "Show a short countdown with Load now and Cancel before a single player world starts loading"
-    )]
-    public bool ConfirmBeforeLoading
-    {
-        get => confirmBeforeLoading;
-        set => SetField(ref confirmBeforeLoading, value);
-    }
-
-    [Slider(
-        0f,
-        10f,
-        1f,
-        SliderAttribute.SliderType.Integer,
-        label: "Countdown",
-        description: "Seconds before the world loads by itself. 0 waits until you click Load now.",
-        enabledBy: nameof(ConfirmBeforeLoading),
-        unit: "s"
-    )]
-    public int CountdownSeconds
-    {
-        get => countdownSeconds;
-        set => SetField(ref countdownSeconds, value);
-    }
-
-    [Separator("While loading")]
-    [Checkbox(
-        label: "Cancel on the loading screen",
-        description: "Press the cancel key on the loading screen to abort and return to the main menu. The world is not saved."
+        label: "Cancel with a key",
+        description: "Press the cancel key on the loading screen to stop loading and go back to the main menu. The world is not saved."
     )]
     public bool CancelDuringLoading
     {
@@ -63,13 +36,40 @@ public class Config : INotifyPropertyChanged
 
     [Keybind(
         label: "Cancel key",
-        description: "Key that cancels loading. Modifiers are ignored. Right click to unbind.",
+        description: "Key that cancels loading. Ctrl, Alt and Shift must match the binding. Right click to unbind.",
         enabledBy: nameof(CancelDuringLoading)
     )]
     public Binding CancelKey
     {
         get => cancelKey;
         set => SetField(ref cancelKey, value);
+    }
+
+    [Slider(
+        0f,
+        3f,
+        0.25f,
+        SliderAttribute.SliderType.Float,
+        label: "Hold time",
+        description: "How long to hold the key before loading is cancelled, so a reflexive tap does not cancel. 0 cancels on a tap.",
+        enabledBy: nameof(CancelDuringLoading),
+        unit: "s"
+    )]
+    public float HoldSeconds
+    {
+        get => holdSeconds;
+        set => SetField(ref holdSeconds, value);
+    }
+
+    [Checkbox(
+        label: "Show hint",
+        description: "Show \"Hold Escape to cancel loading\" at the top of the loading screen",
+        enabledBy: nameof(CancelDuringLoading)
+    )]
+    public bool ShowHint
+    {
+        get => showHint;
+        set => SetField(ref showHint, value);
     }
 
     #endregion

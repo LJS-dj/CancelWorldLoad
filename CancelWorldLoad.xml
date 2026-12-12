@@ -14,16 +14,14 @@
     <Author>LJS-dj</Author>
 
     <!-- Optional tooltip for the plugin in the plugin list -->
-    <Tooltip>Back out of a world you clicked by mistake: countdown before loading, cancel key on the loading screen.</Tooltip>
+    <Tooltip>Clicked the wrong world? Hold Escape on the loading screen to go straight back to the main menu.</Tooltip>
 
     <!-- Optional plugin description. If omitted, this will be the same as the Tooltip. 1000 characters max. -->
-    <Description>Clicked the wrong world? This plugin lets you back out.
+    <Description>Clicked the wrong world? Hold Escape on the loading screen to cancel and go straight back to the main menu.
 
-Before loading: a short countdown with Load now and Cancel appears before a single player world loads. Cancel (or Esc) leaves you on the menu, nothing is loaded.
+The load stops at the next safe point. The world is not saved, and Continue still opens the world you played before. Works for single player loads and server joins.
 
-On the loading screen: press Esc (configurable) to abort. The load stops at the next safe point and you are returned to the main menu. The world is not saved, and Continue still points to the world you played before.
-
-Settings: Plugins menu, Cancel World Load.</Description>
+Settings (Plugins menu, Cancel World Load): cancel key with Ctrl/Alt/Shift, hold time (0 cancels on a tap), and the on-screen hint.</Description>
 
     <!-- Only source code in the Directory entries listed in SourceDirectories is compiled. Exclude any test projects or similar. -->
     <SourceDirectories>

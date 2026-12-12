@@ -1,6 +1,7 @@
 using System;
+using System.Diagnostics;
 using System.Threading;
-using Sandbox;
+using ClientPlugin.Settings.Tools;
 using Sandbox.Game.Gui;
 using VRage;
 using VRage.Input;
@@ -8,35 +9,48 @@ using VRage.Utils;
 
 namespace ClientPlugin;
 
-// Tracks one loading screen: watches the cancel key and remembers whether
-// the player asked to abort.
+// Watches the cancel key while a world loads, and remembers when the player has
+// asked to cancel.
 //
-// While the loading screen is up, the game turns its own input off and runs the
-// whole world load on the main thread, so no game update reads the keyboard.
-// Here a timer thread asks the platform layer for the raw key states instead
-// (Windows: GetAsyncKeyState, Linux compat: the SDL key buffer).
+// While the loading screen is up the game turns its input off and runs the load
+// on the main thread, so no game update reads the keyboard. A timer thread reads
+// the raw key states through the platform layer instead (Windows:
+// GetAsyncKeyState, Linux compat: the SDL key buffer). It measures how long the
+// key is held, so a quick tap or a hold that ends during a long step still counts.
+// The cancel itself is carried out on the main thread, at the next safe point
+// (see Patches/LoadingScreenPatches.cs).
 internal static class LoadAbort
 {
     private const int PollIntervalMs = 30;
 
     private static readonly object Sync = new();
+    private static readonly Stopwatch Clock = Stopwatch.StartNew();
     private static Timer timer;
-    private static MyKeys watchedKey;
+    private static Binding binding;
+    private static double holdSeconds;
+    private static double holdStartedAt = -1;
 
-    // A loading screen is open and this plugin watches it.
+    // A world loading screen is open and the cancel key is being watched.
     public static volatile bool Armed;
 
-    // The player pressed the cancel key; cleared once the abort is carried out.
+    // The key was held long enough. Cleared when the cancel is carried out.
     public static volatile bool Requested;
 
-    // The loading action (MySession.Load) has returned, so a world is in memory.
-    public static volatile bool LoadActionReturned;
+    // The cancel was carried out: an exception was thrown into the load to stop it.
+    // From then on, any load failure counts as this cancel, even if the game
+    // wrapped or replaced the exception.
+    public static volatile bool Fired;
+
+    // The key is down but has not been held long enough yet.
+    public static volatile bool Holding;
 
     public static void Begin()
     {
         var config = Config.Current;
         Requested = false;
-        LoadActionReturned = false;
+        Fired = false;
+        Holding = false;
+        holdStartedAt = -1;
 
         if (!config.CancelDuringLoading || config.CancelKey.Key == MyKeys.None)
         {
@@ -46,10 +60,11 @@ internal static class LoadAbort
 
         lock (Sync)
         {
-            watchedKey = config.CancelKey.Key;
+            binding = config.CancelKey;
+            holdSeconds = Math.Max(0f, config.HoldSeconds);
             Armed = true;
             timer ??= new Timer(Poll, null, Timeout.Infinite, Timeout.Infinite);
-            timer.Change(PollIntervalMs, PollIntervalMs);
+            timer.Change(0, PollIntervalMs);
         }
     }
 
@@ -57,7 +72,8 @@ internal static class LoadAbort
     {
         Armed = false;
         Requested = false;
-        LoadActionReturned = false;
+        Fired = false;
+        Holding = false;
 
         lock (Sync)
         {
@@ -74,22 +90,40 @@ internal static class LoadAbort
         }
     }
 
-    // Claims a pending abort request, so that it is carried out once only.
-    public static bool TryConsume()
+    // Claims a pending cancel, so it is carried out once only. Returns true if the
+    // caller should stop the load now.
+    public static bool TryFire()
     {
-        if (!Armed || !Requested)
+        if (!Armed || !Requested || Fired)
             return false;
 
         Requested = false;
-        Armed = false;
+        Fired = true;
+        MyLog.Default.WriteLine($"{Plugin.Name}: cancelling the world load");
         return true;
+    }
+
+    public static string HintText()
+    {
+        var key = binding.ToString();
+
+        if (Fired || Requested)
+            return "Cancelling, returning to the main menu...";
+
+        if (holdSeconds <= 0)
+            return $"Press {key} to cancel loading";
+
+        if (Holding)
+            return $"Keep holding {key} to cancel...";
+
+        return $"Hold {key} to cancel loading";
     }
 
     private static void Poll(object _)
     {
         try
         {
-            if (!Armed || Requested)
+            if (!Armed || Requested || Fired)
                 return;
 
             // The loading screen went away without telling us: stop watching.
@@ -99,13 +133,28 @@ internal static class LoadAbort
                 return;
             }
 
-            if (!IsGameWindowActive())
-                return;
+            var down = IsGameWindowActive() && IsBindingDown(binding);
+            var now = Clock.Elapsed.TotalSeconds;
 
-            if (IsKeyDown(watchedKey))
+            if (!down)
             {
+                holdStartedAt = -1;
+                Holding = false;
+                return;
+            }
+
+            if (holdStartedAt < 0)
+                holdStartedAt = now;
+
+            if (now - holdStartedAt >= holdSeconds)
+            {
+                Holding = false;
                 Requested = true;
-                MyLog.Default.WriteLine($"{Plugin.Name}: cancel key pressed, aborting the world load");
+                MyLog.Default.WriteLine($"{Plugin.Name}: cancel key held, cancelling at the next safe point");
+            }
+            else
+            {
+                Holding = true;
             }
         }
         catch (Exception e)
@@ -116,7 +165,8 @@ internal static class LoadAbort
         }
     }
 
-    private static unsafe bool IsKeyDown(MyKeys key)
+    // Same rule as Binding.IsPressed: the key is down and Ctrl, Alt and Shift match.
+    private static unsafe bool IsBindingDown(Binding b)
     {
         var input = MyVRage.Platform?.Input2;
         if (input == null)
@@ -129,8 +179,20 @@ internal static class LoadAbort
 
         input.GetAsyncKeyStates(states);
 
-        var index = (int)key;
-        return (states[index >> 3] & (1 << (index & 7))) != 0;
+        bool Down(int vk) => (states[vk >> 3] & (1 << (vk & 7))) != 0;
+
+        // Windows virtual key codes; MyKeys uses the same values.
+        // Generic and left/right codes are both checked, platforms report either.
+        var shift = Down(0x10) || Down(0xA0) || Down(0xA1);
+        var ctrl = Down(0x11) || Down(0xA2) || Down(0xA3);
+        var alt = Down(0x12) || Down(0xA4) || Down(0xA5);
+
+        // A modifier bound as the key itself is not also a modifier of the binding.
+        var key = (int)b.Key;
+        return Down(key)
+            && (ctrl == b.Ctrl || key is 0x11 or 0xA2 or 0xA3)
+            && (alt == b.Alt || key is 0x12 or 0xA4 or 0xA5)
+            && (shift == b.Shift || key is 0x10 or 0xA0 or 0xA1);
     }
 
     private static bool IsGameWindowActive()
@@ -144,19 +206,5 @@ internal static class LoadAbort
         {
             return true;
         }
-    }
-
-    // Puts the game back on the main menu after a load has been aborted
-    // (from the loading screen, once the world is in memory).
-    public static void ExitToMainMenu(MyGuiScreenLoading loadingScreen)
-    {
-        MyLog.Default.WriteLine($"{Plugin.Name}: unloading the aborted world and returning to the main menu");
-
-        // Mirrors MyGuiScreenLoading.UnloadOnException, which the game uses when a load fails.
-        loadingScreen.CloseScreenNow();
-        MySandboxGame.IsUpdateReady = true;
-        MySandboxGame.AreClipmapsReady = true;
-        MySandboxGame.RenderTasksFinished = true;
-        Sandbox.Game.World.MySessionLoader.UnloadAndExitToMenu();
     }
 }
