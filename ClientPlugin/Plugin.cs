@@ -36,6 +36,14 @@ public class Plugin : IPlugin
 
     // Patches one feature at a time, so a game update that breaks one hook only turns
     // that feature off (written to the game log).
+    private static bool HasPatch(Harmony harmony, string methodName)
+    {
+        foreach (var method in harmony.GetPatchedMethods())
+            if (method.Name == methodName)
+                return true;
+        return false;
+    }
+
     private static void ApplyPatches(Harmony harmony)
     {
         bool Patch(Type type)
@@ -65,6 +73,8 @@ public class Plugin : IPlugin
             return;
         }
 
+        if (!Patch(typeof(SwallowHeldCancelKeyPatch)) || !HasPatch(harmony, "IsNewKeyPressed"))
+            MyLog.Default.WriteLine($"{Name}: could not hook key presses; a held Escape may open the exit prompt after a cancel");
         CancelNote.HoldCountdown = Patch(typeof(CancelNoteCountdownPatch)) && CancelNoteCountdownPatch.Ready;
         Patch(typeof(LoadingHintPatch));
         Patch(typeof(WaitingPhaseCancelPatch));

@@ -137,9 +137,10 @@ internal static class LoadAbort
 
     private static bool Claim()
     {
-
         Requested = false;
         Fired = true;
+        swallowKey = (int)binding.Key;
+        swallowSince = Stopwatch.GetTimestamp();
         MyLog.Default.WriteLine($"{Plugin.Name}: cancelling the world load");
         return true;
     }
@@ -216,6 +217,41 @@ internal static class LoadAbort
         {
             Interlocked.Exchange(ref polling, 0);
         }
+    }
+
+    // After a cancel the key is usually still held when the main menu opens. The
+    // game would see it as a new press: Escape on the main menu asks "exit the game?".
+    // So the game doesn't see presses of that key until it has been released.
+    private static volatile int swallowKey;
+    private static long swallowSince;
+    private const double SwallowMaxSeconds = 30;
+
+    public static bool ShouldSwallow(MyKeys key)
+    {
+        var held = swallowKey;
+        if (held == 0 || (int)key != held)
+            return false;
+
+        var seconds = (Stopwatch.GetTimestamp() - swallowSince) / (double)Stopwatch.Frequency;
+        if (seconds < SwallowMaxSeconds && IsKeyDown(held))
+            return true;
+
+        swallowKey = 0;
+        return false;
+    }
+
+    private static unsafe bool IsKeyDown(int vk)
+    {
+        var input = MyVRage.Platform?.Input2;
+        if (input == null)
+            return false;
+
+        byte* states = stackalloc byte[32];
+        for (var i = 0; i < 32; i++)
+            states[i] = 0;
+
+        input.GetAsyncKeyStates(states);
+        return (states[vk >> 3] & (1 << (vk & 7))) != 0;
     }
 
     // Same rule as Binding.IsPressed: the key is down and Ctrl, Alt and Shift match.

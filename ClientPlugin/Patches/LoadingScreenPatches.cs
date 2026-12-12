@@ -253,6 +253,30 @@ internal static class LoadingHintPatch
     }
 }
 
+// The cancel key is usually still held when the main menu opens; without this the
+// menu sees Escape as a new press and asks whether to exit the game.
+[HarmonyPatch]
+internal static class SwallowHeldCancelKeyPatch
+{
+    private static MethodBase TargetMethod()
+    {
+        var type = AccessTools.TypeByName("VRage.Input.MyVRageInput") ?? VRage.Input.MyInput.Static?.GetType();
+        return type == null ? null : AccessTools.Method(type, "IsNewKeyPressed", new[] { typeof(VRage.Input.MyKeys) });
+    }
+
+    private static bool Prepare() => TargetMethod() != null;
+
+    // __0: the key, by position, as the parameter name differs between builds.
+    private static bool Prefix(VRage.Input.MyKeys __0, ref bool __result)
+    {
+        if (!LoadAbort.ShouldSwallow(__0))
+            return true;
+
+        __result = false;
+        return false;
+    }
+}
+
 internal static class CancelNote
 {
     public const string Text = "Loading cancelled. The world was not saved.";
