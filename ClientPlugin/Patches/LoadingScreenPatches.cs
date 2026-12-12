@@ -18,23 +18,56 @@ namespace ClientPlugin.Patches;
 
 // How a cancel is carried out
 // ---------------------------
-// MyGuiScreenLoading runs the whole load inside one Update call (RunLoad), and
-// catches any exception from it: it unloads, goes back to the main menu
-// (UnloadOnException) and shows an error (OnLoadException). That is how the game
-// handles a broken save.
+// The loading screen works in two phases:
 //
-// A cancel uses that same path. When the key has been held, the next safe point
-// throws a MyLoadingException on the main thread. Safe points are places where
-// the game itself can fail a load:
+// 1. RunLoad: on its first Update the screen runs the whole load synchronously on
+//    the main thread, inside a try/catch. Any exception takes the game's failure path
+//    (OnLoadException -> UnloadOnException(true) -> main menu), the same as a broken
+//    save. A cancel throws a MyLoadingException at the next safe point:
+//      - the start of MySession.Load / LoadMultiplayer (nothing loaded yet)
+//      - the start of MySession.LoadWorld (mods, scripts, definitions done; no entities)
+//      - right after MyEntities.Load (where the game itself reports broken entities)
+//      - each progress update (SetProgress), on game versions that have it
+//      - right after the loading action returns
+//    It only throws on the thread running RunLoad, while RunLoad is on the stack: the
+//    game also reports progress from parallel tasks, and once more after RunLoad
+//    returns, outside its try/catch.
+//    OnLoadException is then replaced, for a cancel, by UnloadOnException(true) and a
+//    note that closes by itself. Once the cancel has been thrown, any load failure
+//    counts as the cancel: game code can catch it and throw its own exception instead.
 //
-//   1. Start of MySession.Load / MySession.LoadMultiplayer  - nothing loaded yet
-//   2. Start of MySession.LoadWorld                         - save, mods, scripts and definitions read, no entities
-//   3. Right after MyEntities.Load                          - where the game reports broken entities
-//   4. Right after the loading action returns               - everything loaded, before the game starts
+// 2. Waiting: after RunLoad the screen ticks every frame until the game, multiplayer
+//    streaming and voxels are ready. A cancel here calls UnloadOnException(true) directly.
 //
-// OnLoadException is then replaced, for a cancel only, by the game's own
-// UnloadOnException(true) plus a short note that closes by itself. No error box.
-// Unloading a single player world does not save it.
+// Unloading a single player world does not save it. Plugin.Init applies these
+// classes one by one, and only applies the cancel points if the handler is in place.
+
+internal static class CancelActions
+{
+    private static MethodInfo unloadOnException;
+    private static FieldInfo exceptionDuringLoad;
+
+    // Resolves the game's own teardown. False if a game update removed it.
+    public static bool Init()
+    {
+        unloadOnException = AccessTools.Method(typeof(MyGuiScreenLoading), "UnloadOnException", [typeof(bool)]);
+        exceptionDuringLoad = AccessTools.Field(typeof(MyGuiScreenLoading), "m_exceptionDuringLoad");
+        return unloadOnException != null;
+    }
+
+    // Back to the main menu through the game's failed-load teardown, without the error box.
+    public static void ExitToMenu(MyGuiScreenLoading screen, bool afterLoad)
+    {
+        // After RunLoad, mark the load as failed so the screen closes without starting the game.
+        if (afterLoad)
+            exceptionDuringLoad?.SetValue(screen, true);
+
+        unloadOnException.Invoke(screen, [true]);
+        LastSessionGuard.Restore();
+        CancelNote.Show();
+        MyLog.Default.WriteLine($"{Plugin.Name}: world load cancelled, back on the main menu");
+    }
+}
 
 internal static class CancelPoint
 {
@@ -45,9 +78,8 @@ internal static class CancelPoint
     }
 }
 
-// Arms the watcher for loading screens that load a world. The main menu's
-// Inventory button also opens a loading screen (for MyGuiScreenLoadInventory);
-// that one is left alone.
+// Arms the watcher for loading screens that load a world. The main menu's Inventory
+// button also opens a loading screen (for MyGuiScreenLoadInventory); that one is left alone.
 [HarmonyPatch]
 internal static class LoadingScreenConstructorPatch
 {
@@ -76,7 +108,39 @@ internal static class LoadingScreenClosedPatch
     }
 }
 
-// Safe points 1 and 2.
+// Tracks when RunLoad is on the stack, and on which thread.
+[HarmonyPatch(typeof(MyGuiScreenLoading), "RunLoad")]
+internal static class RunLoadTrackingPatch
+{
+    private static void Prefix()
+    {
+        LoadAbort.RunLoadThreadId = Environment.CurrentManagedThreadId;
+        LoadAbort.InRunLoad = true;
+    }
+
+    private static Exception Finalizer(Exception __exception)
+    {
+        LoadAbort.InRunLoad = false;
+        LoadAbort.RunLoadEnded = true;
+        return __exception;
+    }
+}
+
+// Turns the game's "loading failed" handling into a quiet cancel.
+[HarmonyPatch(typeof(MyGuiScreenLoading), "OnLoadException")]
+internal static class CancelInsteadOfErrorPatch
+{
+    private static bool Prefix(MyGuiScreenLoading __instance)
+    {
+        if (!LoadAbort.Fired)
+            return true;
+
+        CancelActions.ExitToMenu(__instance, afterLoad: false);
+        return false;
+    }
+}
+
+// Safe points: start of the session load, and of LoadWorld.
 [HarmonyPatch]
 internal static class SessionLoadCancelPoints
 {
@@ -92,9 +156,9 @@ internal static class SessionLoadCancelPoints
     private static void Prefix() => CancelPoint.Check();
 }
 
-// Safe point 3. MyEntities.Load reports broken entities by returning false, and
-// MySession.LoadWorld then throws a MyLoadingException, so failing here matches
-// what the game already does for a broken save.
+// Safe point: right after the entities. MyEntities.Load reports broken entities by
+// returning false, and LoadWorld then throws a MyLoadingException, so failing here
+// matches what the game already does for a broken save.
 [HarmonyPatch]
 internal static class EntitiesLoadedCancelPoint
 {
@@ -105,8 +169,23 @@ internal static class EntitiesLoadedCancelPoint
     private static void Postfix() => CancelPoint.Check();
 }
 
-// Safe point 4. RunLoad calls the gameplay screen's RunLoadingAction inside its
-// try block, so throwing here still lands in the game's failure handling.
+// Safe point: each progress update. Newer game versions report loading progress
+// through MyGuiScreenLoading.SetProgress(float); older ones don't, and then this
+// class is skipped.
+[HarmonyPatch]
+internal static class ProgressCancelPoint
+{
+    private static MethodBase Target() =>
+        AccessTools.Method(typeof(MyGuiScreenLoading), "SetProgress", [typeof(float)]);
+
+    private static bool Prepare() => Target() != null;
+
+    private static MethodBase TargetMethod() => Target();
+
+    private static void Postfix() => CancelPoint.Check();
+}
+
+// Safe point: right after the loading action, still inside RunLoad's try block.
 [HarmonyPatch(typeof(MyGuiScreenBase), "RunLoadingAction")]
 internal static class LoadingActionCancelPoint
 {
@@ -117,32 +196,20 @@ internal static class LoadingActionCancelPoint
     }
 }
 
-// Turns the game's "loading failed" handling into a quiet cancel. Once our cancel
-// has fired, any load failure counts as the cancel: an exception thrown inside the
-// game's own code can come back wrapped or replaced.
-[HarmonyPatch(typeof(MyGuiScreenLoading), "OnLoadException")]
-internal static class CancelInsteadOfErrorPatch
+// Phase 2: the world is loaded and the screen waits for the game to get ready.
+// Also catches a cancel that was requested during the load but never reached a safe point.
+[HarmonyPatch(typeof(MyGuiScreenLoading), nameof(MyGuiScreenLoading.Update))]
+internal static class WaitingPhaseCancelPatch
 {
-    private static readonly MethodInfo UnloadOnException =
-        AccessTools.Method(typeof(MyGuiScreenLoading), "UnloadOnException", [typeof(bool)]);
-
-    private static bool Prefix(MyGuiScreenLoading __instance)
+    private static void Postfix(MyGuiScreenLoading __instance, bool __result)
     {
-        if (!LoadAbort.Fired)
-            return true;
+        if (!__result || __instance.State != MyGuiScreenState.OPENED || MySession.Static == null)
+            return;
 
-        if (UnloadOnException == null)
-        {
-            // Game changed: let it show its error box, which still returns to the menu.
-            LastSessionGuard.Restore();
-            return true;
-        }
+        if (!LoadAbort.TryFireAfterLoad())
+            return;
 
-        UnloadOnException.Invoke(__instance, [true]);
-        LastSessionGuard.Restore();
-        CancelNote.Show();
-        MyLog.Default.WriteLine($"{Plugin.Name}: world load cancelled, back on the main menu");
-        return false;
+        CancelActions.ExitToMenu(__instance, afterLoad: true);
     }
 }
 
@@ -157,9 +224,9 @@ internal static class LastSessionBackupPatch
     private static void Prefix() => LastSessionGuard.BeforeWrite();
 }
 
-// "Hold Escape to cancel loading" at the top of the loading screen. DrawInternal
-// paints the loading screen both from Draw and from the redraws the loading code
-// makes itself; Draw is the fallback if a game update renames it.
+// "Hold Escape to cancel loading" at the top of the loading screen. DrawInternal paints
+// the loading screen both from Draw and from the redraws during the load (DrawLoading);
+// Draw is the fallback if a game update renames it.
 [HarmonyPatch]
 internal static class LoadingHintPatch
 {

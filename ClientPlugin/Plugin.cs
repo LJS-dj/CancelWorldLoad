@@ -1,5 +1,6 @@
 using System;
 using System.Reflection;
+using ClientPlugin.Patches;
 using ClientPlugin.Settings;
 using ClientPlugin.Settings.Layouts;
 using HarmonyLib;
@@ -30,21 +31,51 @@ public class Plugin : IPlugin
         Instance = this;
         Instance.settingsGenerator = new SettingsGenerator();
 
-        // Patch class by class, so a game update that breaks one hook leaves the others working.
-        var harmony = new Harmony(Name);
-        foreach (var type in AccessTools.GetTypesFromAssembly(Assembly.GetExecutingAssembly()))
-        {
-            if (type.GetCustomAttributes(typeof(HarmonyPatch), false).Length == 0)
-                continue;
+        ApplyPatches(new Harmony(Name));
+    }
 
+    // Patches one feature at a time, so a game update that breaks one hook only turns
+    // that feature off (written to the game log).
+    private static void ApplyPatches(Harmony harmony)
+    {
+        bool Patch(Type type)
+        {
             try
             {
                 harmony.CreateClassProcessor(type).Patch();
+                return true;
             }
             catch (Exception e)
             {
                 MyLog.Default.WriteLine($"{Name}: patch {type.Name} failed, that feature is disabled: {e}");
+                return false;
             }
+        }
+
+        // The Continue target is kept even if cancelling itself cannot work.
+        Patch(typeof(LastSessionBackupPatch));
+
+        var core = Patch(typeof(LoadingScreenConstructorPatch))
+            & Patch(typeof(LoadingScreenClosedPatch))
+            & Patch(typeof(RunLoadTrackingPatch));
+
+        if (!core || !CancelActions.Init())
+        {
+            MyLog.Default.WriteLine($"{Name}: the loading screen changed in this game version, cancelling is off");
+            return;
+        }
+
+        Patch(typeof(LoadingHintPatch));
+        Patch(typeof(WaitingPhaseCancelPatch));
+
+        // Only throw into the load if the handler that turns it into a quiet cancel is in
+        // place; otherwise the player would see the game's error box.
+        if (Patch(typeof(CancelInsteadOfErrorPatch)))
+        {
+            Patch(typeof(SessionLoadCancelPoints));
+            Patch(typeof(EntitiesLoadedCancelPoint));
+            Patch(typeof(ProgressCancelPoint));
+            Patch(typeof(LoadingActionCancelPoint));
         }
     }
 

@@ -44,12 +44,30 @@ internal static class LoadAbort
     // The key is down but has not been held long enough yet.
     public static volatile bool Holding;
 
+    // How far the hold is, 0 to 1.
+    public static volatile float HoldProgress;
+
+    // MyGuiScreenLoading.RunLoad is on the stack. Only then does an exception from
+    // the load reach the game's failure handling; the game also reports progress
+    // right after RunLoad returns, outside its try/catch.
+    public static volatile bool InRunLoad;
+    public static volatile int RunLoadThreadId;
+
+    // RunLoad has returned: the screen now waits for the game, multiplayer
+    // streaming and voxels to get ready.
+    public static volatile bool RunLoadEnded;
+
+    private static int polling;
+
     public static void Begin()
     {
         var config = Config.Current;
         Requested = false;
         Fired = false;
         Holding = false;
+        HoldProgress = 0f;
+        InRunLoad = false;
+        RunLoadEnded = false;
         holdStartedAt = -1;
 
         if (!config.CancelDuringLoading || config.CancelKey.Key == MyKeys.None)
@@ -74,6 +92,9 @@ internal static class LoadAbort
         Requested = false;
         Fired = false;
         Holding = false;
+        HoldProgress = 0f;
+        InRunLoad = false;
+        RunLoadEnded = false;
 
         lock (Sync)
         {
@@ -90,12 +111,32 @@ internal static class LoadAbort
         }
     }
 
-    // Claims a pending cancel, so it is carried out once only. Returns true if the
-    // caller should stop the load now.
+    // Claims a pending cancel during the load, so it is carried out once only.
+    // Returns true if the caller should throw now: only on the thread running
+    // RunLoad, while RunLoad is on the stack. Elsewhere (a parallel task, or after
+    // RunLoad) the cancel stays pending for the next safe point.
     public static bool TryFire()
     {
         if (!Armed || !Requested || Fired)
             return false;
+
+        if (!InRunLoad || Environment.CurrentManagedThreadId != RunLoadThreadId)
+            return false;
+
+        return Claim();
+    }
+
+    // Claims a pending cancel after the load (waiting phase).
+    public static bool TryFireAfterLoad()
+    {
+        if (!Armed || !Requested || Fired || InRunLoad || !RunLoadEnded)
+            return false;
+
+        return Claim();
+    }
+
+    private static bool Claim()
+    {
 
         Requested = false;
         Fired = true;
@@ -114,13 +155,17 @@ internal static class LoadAbort
             return $"Press {key} to cancel loading";
 
         if (Holding)
-            return $"Keep holding {key} to cancel...";
+            return $"Cancelling... {(int)(HoldProgress * 100f)}%";
 
         return $"Hold {key} to cancel loading";
     }
 
     private static void Poll(object _)
     {
+        // Skip a tick rather than overlap with a slow one.
+        if (Interlocked.Exchange(ref polling, 1) == 1)
+            return;
+
         try
         {
             if (!Armed || Requested || Fired)
@@ -140,13 +185,17 @@ internal static class LoadAbort
             {
                 holdStartedAt = -1;
                 Holding = false;
+                HoldProgress = 0f;
                 return;
             }
 
             if (holdStartedAt < 0)
                 holdStartedAt = now;
 
-            if (now - holdStartedAt >= holdSeconds)
+            var progress = holdSeconds <= 0 ? 1.0 : Math.Min(1.0, (now - holdStartedAt) / holdSeconds);
+            HoldProgress = (float)progress;
+
+            if (progress >= 1.0)
             {
                 Holding = false;
                 Requested = true;
@@ -162,6 +211,10 @@ internal static class LoadAbort
             // Never let the timer thread take the game down.
             MyLog.Default.WriteLine($"{Plugin.Name}: key watcher failed, disabling it: {e}");
             End();
+        }
+        finally
+        {
+            Interlocked.Exchange(ref polling, 0);
         }
     }
 

@@ -4,19 +4,18 @@ A Space Engineers client plugin for [Pulsar](https://github.com/SpaceGT/Pulsar).
 
 ## What it does
 
-The top of the loading screen says **"Hold Escape to cancel loading"**. Hold the key for half a second (adjustable) and loading stops at the next safe point:
+The top of the loading screen says **"Hold Escape to cancel loading"**. Hold the key for half a second (adjustable; the hint shows the hold progress) and loading stops at the next safe point:
 
 | When you cancel | Where loading stops |
 |---|---|
 | Before the save is read | At once, nothing has loaded |
-| While mods, scripts and definitions load | Before any entities are created |
-| While entities load | Right after the entity step |
-| After that | Right after loading finishes, before the game starts |
+| During the load | At the next progress update, or at the next step: before entities, right after entities, at the end of the load |
+| While waiting for the server, voxels or streaming after the load | On the next frame |
 
 A small "Loading cancelled" note then closes by itself.
 
 - **The world is not saved.**
-- **Continue still opens the world you played before**, even after a cancelled server join. (The game records a server as the Continue target as soon as you click Join; the plugin puts the old target back.)
+- **Continue still opens the world you played before**, even after a cancelled server join. (The game records a server as the Continue target as soon as you click Join; the plugin puts the old target back, including the Steam Cloud copy when "save last session to cloud" is on.)
 - A quick tap doesn't cancel unless you set the hold time to 0, so a reflexive Escape press won't throw away a long load.
 - Key presses are ignored while the game window isn't focused.
 - The plugin leaves the main menu's Inventory screen alone, even though it uses a loading screen too.
@@ -32,11 +31,21 @@ Plugins menu → Cancel World Load:
 
 ## How it works
 
-- **Key watcher** (`LoadAbort.cs`): while a world loads, the game turns its own input off and runs the load on the main thread. So a timer thread reads raw key states every 30 ms through `MyVRage.Platform.Input2.GetAsyncKeyStates` (Windows: `GetAsyncKeyState`, Linux compat: the SDL key buffer). It measures how long the key is held, so a hold that ends during a long step still counts.
-- **Safe points** (`Patches/LoadingScreenPatches.cs`): the cancel throws a `MyLoadingException` on the main thread. This happens at the start of `MySession.Load` / `LoadMultiplayer`, at the start of `LoadWorld`, right after `MyEntities.Load`, or right after the loading action returns. These are all places where the game can already fail a load. The loading screen catches the exception exactly as it would for a broken save.
-- **No error box**: for a cancel, `OnLoadException` is replaced by the game's own `UnloadOnException(true)` (unload, then main menu) plus the self-closing note. Once the cancel has fired, any load failure counts as the cancel, because game code can wrap or replace the exception on its way out. Genuine load errors still show the game's normal error box.
-- **Continue target** (`LastSessionGuard.cs`): before the game writes `LastSession.sbl`, the old file is copied. A cancel puts it back, and a completed load drops the copy.
-- **Robust to game updates**: each patch class is applied on its own (see `Plugin.Init`). If an update breaks one hook, the rest keep working and the failure is written to the game log.
+The loading screen works in two phases. First it runs the whole load on the main thread inside a try/catch (`RunLoad`). Any exception there takes the game's broken-save path: unload, then the main menu. After that it waits, ticking every frame, until the game, multiplayer streaming and voxels are ready.
+
+- **Key watcher** (`LoadAbort.cs`): the game turns its own input off and blocks the main thread while loading. So a timer thread reads raw key states every 30 ms through `MyVRage.Platform.Input2.GetAsyncKeyStates` (Windows: `GetAsyncKeyState`, Linux compat: the SDL key buffer), and measures how long the key is held.
+- **During the load** (`Patches/LoadingScreenPatches.cs`): the cancel throws a `MyLoadingException` at the next safe point:
+  - the start of `MySession.Load` / `LoadMultiplayer`
+  - the start of `LoadWorld`
+  - right after `MyEntities.Load`
+  - each progress update (`SetProgress`, on game versions that have it)
+  - right after the loading action
+
+  It only throws on the thread running `RunLoad`, while `RunLoad` is on the stack. The game also reports progress from parallel tasks, and once more right after `RunLoad` returns, outside its try/catch.
+- **No error box**: for a cancel, `OnLoadException` is replaced by the game's own `UnloadOnException(true)` plus the self-closing note. Once the cancel has fired, any load failure counts as the cancel, because game code can catch it and throw its own exception instead. Genuine load errors still show the normal error box.
+- **While waiting**: a postfix on the loading screen's `Update` calls the same `UnloadOnException(true)`, and marks the load as failed so the game doesn't start. On a server this drops the connection, like a failed join.
+- **Continue target** (`LastSessionGuard.cs`): before the first write of `LastSession.sbl` in a load attempt, the old file is copied. A cancel puts it back, including the Steam Cloud copy. A completed load drops the copy, and saving while playing is ignored.
+- **Robust to game updates**: `Plugin.Init` applies each patch class on its own and writes failures to the game log. The cancel points are only applied if the quiet-cancel handler is in place, so a broken hook never turns a cancel into an error box. Members that differ between game versions (`SetProgress`, the cloud option) are looked up by name and skipped when missing.
 
 ## Building
 
@@ -45,6 +54,7 @@ This project uses the [client plugin template](https://github.com/CometWorks/cli
 ## Limitations
 
 - A step that is already running can't be interrupted: script compiling, a planet's voxels, a large entity batch. The cancel waits for that step to finish.
+- If the game is ready the very moment the load finishes, it may start before a cancel made in that same instant is seen.
 - Multiplayer cancels drop the connection, like a failed join. They need more in-game testing.
 - If the game ever stores the Continue target in the cloud (a console setting), only the local copy is restored.
 - Text is English only.
