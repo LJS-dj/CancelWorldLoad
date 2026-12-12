@@ -4,7 +4,7 @@ A Space Engineers client plugin for [Pulsar](https://github.com/SpaceGT/Pulsar).
 
 ## What it does
 
-The top of the loading screen says **"Hold Escape to cancel loading"**. Hold the key for half a second (adjustable; the hint shows the hold progress) and loading stops at the next safe point:
+The bottom of the loading screen says **"Hold Escape to cancel loading"**. Hold the key for half a second (adjustable; the hint shows the hold progress) and loading stops at the next safe point:
 
 | When you cancel | Where loading stops |
 |---|---|

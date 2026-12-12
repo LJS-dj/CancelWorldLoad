@@ -63,7 +63,7 @@ public class Config : INotifyPropertyChanged
 
     [Checkbox(
         label: "Show hint",
-        description: "Show \"Hold Escape to cancel loading\" at the top of the loading screen",
+        description: "Show \"Hold Escape to cancel loading\" at the bottom of the loading screen",
         enabledBy: nameof(CancelDuringLoading)
     )]
     public bool ShowHint
