@@ -65,6 +65,7 @@ public class Plugin : IPlugin
             return;
         }
 
+        CancelNote.HoldCountdown = Patch(typeof(CancelNoteCountdownPatch)) && CancelNoteCountdownPatch.Ready;
         Patch(typeof(LoadingHintPatch));
         Patch(typeof(WaitingPhaseCancelPatch));
 

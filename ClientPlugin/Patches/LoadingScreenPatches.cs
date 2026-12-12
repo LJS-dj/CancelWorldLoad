@@ -257,24 +257,84 @@ internal static class CancelNote
 {
     public const string Text = "Loading cancelled. The world was not saved.";
 
+    private const int SmoothFramesNeeded = 20;
+    private const int HitchMilliseconds = 100;
+
+    // The box is shown while the game is still unloading the world and loading the
+    // main menu background, which can block the main thread for seconds. Its timeout
+    // counts from when it was created, so it would close almost at once. The
+    // countdown is held until the box has had focus for a run of smooth frames.
+    internal static bool HoldCountdown;
+    internal static MyGuiScreenMessageBox Box;
+    private static int smoothFrames;
+    private static int lastFrameMs;
+
     // A message box with no buttons that closes itself: no extra click.
     public static void Show()
     {
         try
         {
-            MyGuiSandbox.AddScreen(
-                MyGuiSandbox.CreateMessageBox(
-                    MyMessageBoxStyleEnum.Info,
-                    MyMessageBoxButtonsType.NONE_TIMEOUT,
-                    messageText: new StringBuilder(Text),
-                    messageCaption: new StringBuilder("Cancel World Load"),
-                    timeoutInMiliseconds: 2500
-                )
+            Box = MyGuiSandbox.CreateMessageBox(
+                MyMessageBoxStyleEnum.Info,
+                MyMessageBoxButtonsType.NONE_TIMEOUT,
+                messageText: new StringBuilder(Text),
+                messageCaption: new StringBuilder("Cancel World Load"),
+                // Without the countdown hold, a long timeout so it is still seen.
+                timeoutInMiliseconds: HoldCountdown ? 3000 : 8000
             );
+            smoothFrames = 0;
+            lastFrameMs = MyGuiManager.TotalTimeInMilliseconds;
+            MyGuiSandbox.AddScreen(Box);
         }
         catch (Exception e)
         {
+            Box = null;
             MyLog.Default.WriteLine($"{Plugin.Name}: could not show the cancel note: {e.Message}");
         }
+    }
+
+    // True while the countdown should not run yet.
+    internal static bool ShouldHold(bool hasFocus)
+    {
+        var now = MyGuiManager.TotalTimeInMilliseconds;
+        var delta = now - lastFrameMs;
+        lastFrameMs = now;
+
+        if (!hasFocus || delta > HitchMilliseconds)
+            smoothFrames = 0;
+        else if (smoothFrames < SmoothFramesNeeded)
+            smoothFrames++;
+
+        return smoothFrames < SmoothFramesNeeded;
+    }
+}
+
+[HarmonyPatch(typeof(MyGuiScreenMessageBox), nameof(MyGuiScreenMessageBox.Update))]
+internal static class CancelNoteCountdownPatch
+{
+    private static AccessTools.FieldRef<MyGuiScreenMessageBox, int> timeoutStart;
+
+    // Harmony skips the class without an error when Prepare returns false.
+    internal static bool Ready => timeoutStart != null;
+
+    private static bool Prepare()
+    {
+        var field = AccessTools.Field(typeof(MyGuiScreenMessageBox), "m_timeoutStartedTimeInMiliseconds");
+        if (field == null || field.FieldType != typeof(int))
+            return false;
+
+        timeoutStart = AccessTools.FieldRefAccess<MyGuiScreenMessageBox, int>(field);
+        return true;
+    }
+
+    private static void Prefix(MyGuiScreenMessageBox __instance, bool hasFocus)
+    {
+        if (!ReferenceEquals(__instance, CancelNote.Box))
+            return;
+
+        if (CancelNote.ShouldHold(hasFocus))
+            timeoutStart(__instance) = MyGuiManager.TotalTimeInMilliseconds;
+        else
+            CancelNote.Box = null; // countdown runs from here
     }
 }
