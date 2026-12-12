@@ -245,10 +245,10 @@ internal static class LoadingHintPatch
         MyGuiManager.DrawString(
             "LoadingScreen",
             LoadAbort.HintText(),
-            new Vector2(0.5f, 0.03f),
+            new Vector2(0.5f, 0.985f),
             0.8f,
-            new Color(255, 255, 255, 200),
-            MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_TOP
+            new Color(200, 200, 200, 220),
+            MyGuiDrawAlignEnum.HORISONTAL_CENTER_AND_VERTICAL_BOTTOM
         );
     }
 }
