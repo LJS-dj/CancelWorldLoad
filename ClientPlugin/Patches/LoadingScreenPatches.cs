@@ -284,7 +284,7 @@ internal static class CancelNote
 {
     public const string Text = "Loading cancelled. The world was not saved.";
 
-    private const int SmoothFramesNeeded = 20;
+    private const int SmoothFramesNeeded = 5;
     private const int HitchMilliseconds = 100;
 
     // The box is shown while the game is still unloading the world and loading the
@@ -307,7 +307,7 @@ internal static class CancelNote
                 messageText: new StringBuilder(Text),
                 messageCaption: new StringBuilder("Cancel World Load"),
                 // Without the countdown hold, a long timeout so it is still seen.
-                timeoutInMiliseconds: HoldCountdown ? 3000 : 8000
+                timeoutInMiliseconds: HoldCountdown ? 1200 : 6000
             );
             smoothFrames = 0;
             lastFrameMs = MyGuiManager.TotalTimeInMilliseconds;
