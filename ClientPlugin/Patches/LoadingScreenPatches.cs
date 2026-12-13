@@ -247,7 +247,7 @@ internal static class WaitingPhaseCancelPatch
     }
 }
 
-// "Hold Escape to cancel loading" at the top of the loading screen. DrawInternal paints
+// "Hold Escape to cancel loading" at the bottom of the loading screen. DrawInternal paints
 // the loading screen both from Draw and from the redraws during the load (DrawLoading);
 // Draw is the fallback if a game update renames it.
 [HarmonyPatch]

@@ -1,6 +1,6 @@
 # Cancel World Load
 
-A Space Engineers client plugin for [Pulsar](https://github.com/SpaceGT/Pulsar). If you click the wrong world, hold **Escape** on the loading screen and you go straight back to the main menu. There's no extra dialog and no extra click.
+A Space Engineers client plugin for [Pulsar](https://github.com/SpaceGT/Pulsar). If you click the wrong world, hold **Escape** on the loading screen and you go straight back to the main menu. There's no confirmation dialog and no extra click.
 
 ## What it does
 
@@ -56,6 +56,7 @@ This project uses the [client plugin template](https://github.com/CometWorks/cli
 - A step that is already running can't be interrupted: script compiling, a planet's voxels, loading the entities, a save. The cancel waits for that step to finish.
 - If the game is ready the very moment the load finishes, it may start before a cancel made in that same instant is seen.
 - Multiplayer cancels drop the connection, like a failed join. They need more in-game testing.
+- With [Seamless Client](https://github.com/Casimir255/SeamlessClient) installed, server joins use its own loading screen, so there is no hint and no cancel while joining a server. Single player loads are not affected.
 - After a cancel, the main menu's Continue button may show the world you cancelled. The plugin doesn't change the Continue target.
 - Text is English only.
 - Tested in game: cancelling single player loads, on Windows with Pulsar's .NET 10 runtime (Interim). Not tested yet: server joins, Linux, and the .NET Framework runtime (Legacy).
