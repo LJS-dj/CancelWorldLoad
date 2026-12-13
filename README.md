@@ -58,6 +58,7 @@ This project uses the [client plugin template](https://github.com/CometWorks/cli
 - Multiplayer cancels drop the connection, like a failed join.
 - With [Seamless Client](https://github.com/Casimir255/SeamlessClient) installed, server joins use its own loading screen, so there is no hint and no cancel while joining a server. Single player loads are not affected.
 - After a cancel, the main menu's Continue button may show the world you cancelled. The plugin doesn't change the Continue target.
+- Starting a scenario or campaign: the game copies it into your saves before the loading screen opens, so after a cancel that copy (named after the scenario and the date) can still show up under Load Game. You can delete it there.
 - Text is English only.
 - Tested in game: cancelling single player loads and server joins, on Windows with Pulsar's .NET 10 runtime (Interim). Not tested yet: Linux and the .NET Framework runtime (Legacy).
 
