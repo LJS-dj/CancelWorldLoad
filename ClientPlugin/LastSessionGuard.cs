@@ -71,7 +71,7 @@ internal static class LastSessionGuard
     }
 
     // The load was cancelled: put the remembered record back.
-    public static void Restore()
+    public static void Restore(bool onlyLogChanges = false)
     {
         byte[] snapshot;
         object overrideValue;
@@ -79,7 +79,8 @@ internal static class LastSessionGuard
         {
             if (!haveBaseline)
             {
-                MyLog.Default.WriteLine($"{Plugin.Name}: no Continue target remembered, left as is");
+                if (!onlyLogChanges)
+                    MyLog.Default.WriteLine($"{Plugin.Name}: no Continue target remembered, left as is");
                 return;
             }
 
@@ -110,9 +111,10 @@ internal static class LastSessionGuard
                 changed = true;
             }
 
-            MyLog.Default.WriteLine(changed
-                ? $"{Plugin.Name}: restored the Continue target"
-                : $"{Plugin.Name}: the Continue target was not changed by the cancelled load");
+            if (changed)
+                MyLog.Default.WriteLine($"{Plugin.Name}: restored the Continue target");
+            else if (!onlyLogChanges)
+                MyLog.Default.WriteLine($"{Plugin.Name}: the Continue target was not changed by the cancelled load");
         }
         catch (Exception e)
         {

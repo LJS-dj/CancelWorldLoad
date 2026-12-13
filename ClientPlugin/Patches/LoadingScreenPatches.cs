@@ -62,8 +62,12 @@ internal static class CancelActions
         if (afterLoad)
             exceptionDuringLoad?.SetValue(screen, true);
 
-        unloadOnException.Invoke(screen, [true]);
+        // Restore Continue before the teardown: it opens the main menu, which reads the
+        // Continue target once, when it is built. Checked again afterwards in case the
+        // unload itself wrote the record.
         LastSessionGuard.Restore();
+        unloadOnException.Invoke(screen, [true]);
+        LastSessionGuard.Restore(onlyLogChanges: true);
         CancelNote.Show();
         MyLog.Default.WriteLine($"{Plugin.Name}: world load cancelled, back on the main menu");
     }
