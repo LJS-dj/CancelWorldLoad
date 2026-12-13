@@ -27,7 +27,9 @@ namespace ClientPlugin.Patches;
 //      - the start of MySession.Load / LoadMultiplayer (nothing loaded yet)
 //      - the start of MySession.LoadWorld (mods, scripts, definitions done; no entities)
 //      - right after MyEntities.Load (where the game itself reports broken entities)
-//      - each progress update (SetProgress), on game versions that have it
+//      - each progress update (SetProgress), on game versions that have it, but not
+//        inside MyEntities.Load or MySession.Save: those catch exceptions themselves,
+//        which would swallow the cancel and skip their cleanup
 //      - right after the loading action returns
 //    It only throws on the thread running RunLoad, while RunLoad is on the stack: the
 //    game also reports progress from parallel tasks, and once more after RunLoad
@@ -38,6 +40,7 @@ namespace ClientPlugin.Patches;
 //
 // 2. Waiting: after RunLoad the screen ticks every frame until the game, multiplayer
 //    streaming and voxels are ready. A cancel here calls UnloadOnException(true) directly.
+//    So does a cancel that was thrown into the load but swallowed by game code anyway.
 //
 // Unloading a single player world does not save it. Plugin.Init applies these
 // classes one by one, and only applies the cancel points if the handler is in place.
@@ -62,12 +65,8 @@ internal static class CancelActions
         if (afterLoad)
             exceptionDuringLoad?.SetValue(screen, true);
 
-        // Restore Continue before the teardown: it opens the main menu, which reads the
-        // Continue target once, when it is built. Checked again afterwards in case the
-        // unload itself wrote the record.
-        LastSessionGuard.Restore();
+        LoadAbort.Handled = true;
         unloadOnException.Invoke(screen, [true]);
-        LastSessionGuard.Restore(onlyLogChanges: true);
         CancelNote.Show();
         MyLog.Default.WriteLine($"{Plugin.Name}: world load cancelled, back on the main menu");
     }
@@ -90,14 +89,11 @@ internal static class LoadingScreenConstructorPatch
     private static IEnumerable<MethodBase> TargetMethods() =>
         AccessTools.GetDeclaredConstructors(typeof(MyGuiScreenLoading)).Where(c => !c.IsStatic);
 
-    private static void Postfix(object[] __args)
+    private static void Postfix(MyGuiScreenLoading __instance, object[] __args)
     {
         var screenToLoad = __args.Length > 0 ? __args[0] : null;
         if (screenToLoad is MyGuiScreenGamePlay)
-        {
-            LastSessionGuard.LoadStarting();
-            LoadAbort.Begin();
-        }
+            LoadAbort.Begin(__instance);
         else
             LoadAbort.End();
     }
@@ -106,13 +102,7 @@ internal static class LoadingScreenConstructorPatch
 [HarmonyPatch(typeof(MyGuiScreenLoading), "OnClosed")]
 internal static class LoadingScreenClosedPatch
 {
-    private static void Postfix()
-    {
-        if (LoadAbort.Armed && !LoadAbort.Fired)
-            LastSessionGuard.LoadFinished();
-
-        LoadAbort.End();
-    }
+    private static void Postfix() => LoadAbort.End();
 }
 
 // Tracks when RunLoad is on the stack, and on which thread.
@@ -173,12 +163,49 @@ internal static class EntitiesLoadedCancelPoint
         AccessTools.GetDeclaredMethods(typeof(MyEntities))
             .Where(m => m.Name == "Load" && m.IsStatic && m.ReturnType == typeof(bool));
 
-    private static void Postfix() => CancelPoint.Check();
+    // MyEntities.Load reports progress on the main thread inside a try/catch that
+    // returns false, and skips its cleanup then. No cancel is thrown inside it.
+    private static void Prefix() => LoadAbort.EnterCatchingCode();
+
+    // Right after it, the cancel is thrown (returning an exception throws it).
+    private static Exception Finalizer(Exception __exception)
+    {
+        LoadAbort.ExitCatchingCode();
+        if (__exception != null)
+            return __exception;
+
+        try
+        {
+            CancelPoint.Check();
+            return null;
+        }
+        catch (Exception e)
+        {
+            return e;
+        }
+    }
+}
+
+// MySession.Save catches exceptions and returns false, and the loading screen's progress
+// reaches it (a campaign start saves the new world during the load). No cancel is thrown
+// inside a save; it happens at the next safe point instead.
+[HarmonyPatch]
+internal static class SaveIsNotACancelPoint
+{
+    private static IEnumerable<MethodBase> TargetMethods() =>
+        AccessTools.GetDeclaredMethods(typeof(MySession)).Where(m => m.Name == "Save");
+
+    private static bool Prepare() => TargetMethods().Any();
+
+    private static void Prefix() => LoadAbort.EnterCatchingCode();
+
+    private static void Finalizer() => LoadAbort.ExitCatchingCode();
 }
 
 // Safe point: each progress update. Newer game versions report loading progress
 // through MyGuiScreenLoading.SetProgress(float); older ones don't, and then this
-// class is skipped.
+// class is skipped. Not inside MyEntities.Load and MySession.Save, which catch
+// exceptions themselves (see above).
 [HarmonyPatch]
 internal static class ProgressCancelPoint
 {
@@ -218,17 +245,6 @@ internal static class WaitingPhaseCancelPatch
 
         CancelActions.ExitToMenu(__instance, afterLoad: true);
     }
-}
-
-// The game writes the Continue target before and during loading; keep a copy.
-[HarmonyPatch]
-internal static class LastSessionBackupPatch
-{
-    private static IEnumerable<MethodBase> TargetMethods() =>
-        AccessTools.GetDeclaredMethods(typeof(MyLocalCache))
-            .Where(m => m.Name == nameof(MyLocalCache.SaveLastSessionInfo));
-
-    private static void Prefix() => LastSessionGuard.BeforeWrite();
 }
 
 // "Hold Escape to cancel loading" at the top of the loading screen. DrawInternal paints

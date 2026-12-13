@@ -3,6 +3,8 @@ using System.Reflection;
 using ClientPlugin.Patches;
 using ClientPlugin.Settings;
 using ClientPlugin.Settings.Layouts;
+using Sandbox.Game.Entities;
+using Sandbox.Game.World;
 using HarmonyLib;
 using Sandbox.Graphics.GUI;
 using VRage.Plugins;
@@ -36,10 +38,10 @@ public class Plugin : IPlugin
 
     // Patches one feature at a time, so a game update that breaks one hook only turns
     // that feature off (written to the game log).
-    private static bool HasPatch(Harmony harmony, string methodName)
+    private static bool HasPatch(Harmony harmony, string methodName, Type declaringType = null)
     {
         foreach (var method in harmony.GetPatchedMethods())
-            if (method.Name == methodName)
+            if (method.Name == methodName && (declaringType == null || method.DeclaringType == declaringType))
                 return true;
         return false;
     }
@@ -59,9 +61,6 @@ public class Plugin : IPlugin
                 return false;
             }
         }
-
-        // The Continue target is kept even if cancelling itself cannot work.
-        Patch(typeof(LastSessionBackupPatch));
 
         var core = Patch(typeof(LoadingScreenConstructorPatch))
             & Patch(typeof(LoadingScreenClosedPatch))
@@ -84,8 +83,15 @@ public class Plugin : IPlugin
         if (Patch(typeof(CancelInsteadOfErrorPatch)))
         {
             Patch(typeof(SessionLoadCancelPoints));
-            Patch(typeof(EntitiesLoadedCancelPoint));
-            Patch(typeof(ProgressCancelPoint));
+
+            // The per-progress point is only safe if no cancel is thrown inside code
+            // that catches it.
+            var entities = Patch(typeof(EntitiesLoadedCancelPoint)) && HasPatch(harmony, "Load", typeof(MyEntities));
+            var saves = Patch(typeof(SaveIsNotACancelPoint)) && HasPatch(harmony, "Save", typeof(MySession));
+            if (entities && saves)
+                Patch(typeof(ProgressCancelPoint));
+            else
+                MyLog.Default.WriteLine($"{Name}: no cancel at each progress update in this game version");
             Patch(typeof(LoadingActionCancelPoint));
         }
     }

@@ -57,13 +57,32 @@ internal static class LoadAbort
     // streaming and voxels to get ready.
     public static volatile bool RunLoadEnded;
 
+    // The cancel was carried out (back on the main menu).
+    public static volatile bool Handled;
+
+    // Depth of game code that catches exceptions itself (MyEntities.Load,
+    // MySession.Save). A cancel thrown in there would be swallowed, so none is thrown.
+    [ThreadStatic] private static int catchingDepth;
+
+    public static void EnterCatchingCode() => catchingDepth++;
+    public static void ExitCatchingCode() => catchingDepth = Math.Max(0, catchingDepth - 1);
+
+    // The loading screen the watcher is armed for. Its two-argument constructor
+    // chains to the four-argument one, so the constructor postfix runs twice.
+    private static object armedFor;
+
     private static int polling;
 
-    public static void Begin()
+    public static void Begin(object loadingScreen)
     {
+        if (loadingScreen != null && ReferenceEquals(loadingScreen, armedFor))
+            return;
+
+        armedFor = loadingScreen;
         var config = Config.Current;
         Requested = false;
         Fired = false;
+        Handled = false;
         Holding = false;
         HoldProgress = 0f;
         InRunLoad = false;
@@ -88,9 +107,11 @@ internal static class LoadAbort
 
     public static void End()
     {
+        armedFor = null;
         Armed = false;
         Requested = false;
         Fired = false;
+        Handled = false;
         Holding = false;
         HoldProgress = 0f;
         InRunLoad = false;
@@ -123,16 +144,26 @@ internal static class LoadAbort
         if (!InRunLoad || Environment.CurrentManagedThreadId != RunLoadThreadId)
             return false;
 
-        return Claim();
-    }
-
-    // Claims a pending cancel after the load (waiting phase).
-    public static bool TryFireAfterLoad()
-    {
-        if (!Armed || !Requested || Fired || InRunLoad || !RunLoadEnded)
+        if (catchingDepth > 0)
             return false;
 
         return Claim();
+    }
+
+    // Claims a pending cancel after the load (waiting phase). Also true if a cancel
+    // was thrown into the load but game code swallowed it and the load went on.
+    public static bool TryFireAfterLoad()
+    {
+        if (!Armed || InRunLoad || !RunLoadEnded || Handled)
+            return false;
+
+        if (Fired)
+        {
+            MyLog.Default.WriteLine($"{Plugin.Name}: the cancel was swallowed during the load, leaving the world now");
+            return true;
+        }
+
+        return Requested && Claim();
     }
 
     private static bool Claim()
