@@ -90,7 +90,10 @@ internal static class LoadingScreenConstructorPatch
     {
         var screenToLoad = __args.Length > 0 ? __args[0] : null;
         if (screenToLoad is MyGuiScreenGamePlay)
+        {
+            LastSessionGuard.LoadStarting();
             LoadAbort.Begin();
+        }
         else
             LoadAbort.End();
     }
@@ -102,7 +105,7 @@ internal static class LoadingScreenClosedPatch
     private static void Postfix()
     {
         if (LoadAbort.Armed && !LoadAbort.Fired)
-            LastSessionGuard.Forget();
+            LastSessionGuard.LoadFinished();
 
         LoadAbort.End();
     }
