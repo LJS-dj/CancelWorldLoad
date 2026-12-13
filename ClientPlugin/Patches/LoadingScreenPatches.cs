@@ -74,10 +74,15 @@ internal static class CancelActions
 
 internal static class CancelPoint
 {
+    // The game writes this message to its log ("Error during loading session: ..."),
+    // so the log says where the "error" came from.
+    public const string ExceptionMessage =
+        "Loading cancelled by the player with the Cancel World Load plugin. This is not a broken world.";
+
     public static void Check()
     {
         if (LoadAbort.TryFire())
-            throw new MyLoadingException(CancelNote.Text);
+            throw new MyLoadingException(ExceptionMessage);
     }
 }
 

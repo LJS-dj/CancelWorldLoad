@@ -55,12 +55,12 @@ This project uses the [client plugin template](https://github.com/CometWorks/cli
 
 - A step that is already running can't be interrupted: script compiling, a planet's voxels, loading the entities, a save. The cancel waits for that step to finish.
 - If the game is ready the very moment the load finishes, it may start before a cancel made in that same instant is seen.
-- Multiplayer cancels drop the connection, like a failed join. They need more in-game testing.
+- Multiplayer cancels drop the connection, like a failed join.
 - With [Seamless Client](https://github.com/Casimir255/SeamlessClient) installed, server joins use its own loading screen, so there is no hint and no cancel while joining a server. Single player loads are not affected.
 - After a cancel, the main menu's Continue button may show the world you cancelled. The plugin doesn't change the Continue target.
 - Text is English only.
-- Tested in game: cancelling single player loads, on Windows with Pulsar's .NET 10 runtime (Interim). Not tested yet: server joins, Linux, and the .NET Framework runtime (Legacy).
+- Tested in game: cancelling single player loads and server joins, on Windows with Pulsar's .NET 10 runtime (Interim). Not tested yet: Linux and the .NET Framework runtime (Legacy).
 
 ## Reporting bugs
 
-Post in the plugin's release thread on the [Pulsar Discord](https://discord.gg/z8ZczP2YZY), or open an issue on this repository. Include the lines containing `CancelWorldLoad` from your newest `SpaceEngineers_*.log` (in `%AppData%\SpaceEngineers`).
+Post in the plugin's release thread on the [Pulsar Discord](https://discord.gg/z8ZczP2YZY), or open an issue on this repository. Include the lines containing `CancelWorldLoad` from your newest `SpaceEngineers_*.log` (in `%AppData%\SpaceEngineers`). A cancel also shows up in that log as `Error during loading session: ... Loading cancelled by the player with the Cancel World Load plugin`; that line is expected and not a problem.
